@@ -1,7 +1,6 @@
 name = "Google Scholar"
 description = "Search Google Scholar for the selected text"
-author = "C. Shen"
+author = "C Shen"
 version = "1.0"
 icon = "text.page.badge.magnifyingglass"
-actions = "open_url"
 open_url = "https://scholar.google.com/scholar?hl=en&q={POPUP_URLENCODED_TEXT}"

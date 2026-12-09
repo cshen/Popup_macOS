@@ -1,23 +1,38 @@
 #!/bin/bash
+# Usage: ./iterm_run.sh "<command>" "<text payload>"
+# Example: ./iterm_run.sh "opencode run" "Summarize this text: …"
 
-# Usage: ./iterm_run.sh "your command here"
-# Example: ./iterm_run.sh "echo Hello World && ls -la"
+# Fires up iTerm2 and runs <command> with <text payload> passed as a single,
+# shell-safe argument in a new tab.
+#
+# The payload cannot simply be interpolated into the command text: it would
+# pass through two more parsing layers (AppleScript string literal → the
+# interactive shell inside iTerm), and arbitrary text (quotes, $, backticks,
+# newlines) cannot be quoted safely through both — embedded double quotes
+# break the command and metacharacters would be executed by the shell.
+# Instead the payload travels base64-encoded: base64 output contains only
+# [A-Za-z0-9+/=], which no shell treats specially, and the typed command
+# decodes it at run time.
 
-
-# Fires up iTerm2 and runs the provided command in a new window.
-# Note: This script assumes you have iTerm2 installed and configured properly.
-# Make sure to give this script execute permissions: chmod +x iterm2-run.sh
-# The script uses AppleScript to interact with iTerm2, creating a new window and executing the command you provide as an argument. If no command is provided, it will display usage instructions.
-
-if [ $# -eq 0 ]; then
-    echo "Usage: $0 <command>"
+if [ $# -lt 2 ]; then
+    echo "Usage: $0 <command> <text payload>"
     exit 1
 fi
 
-COMMAND="$*"
+COMMAND="$1"
+PAYLOAD="$2"
 
-# Escape double quotes and backslashes for AppleScript
-ESCAPED_COMMAND=$(printf "%s" "$COMMAND" | sed 's/\\/\\\\/g; s/"/\\"/g')
+# Single-line base64 — base64 wraps output at 76 columns and write text is
+# line-oriented, so a multi-line command would execute as several commands.
+B64=$(printf %s "$PAYLOAD" | base64 | tr -d '\n')
+
+# The payload reaches this string only in base64 form; everything else is
+# fixed, trusted text. Command substitution inside double quotes keeps the
+# decoded payload together as one argument.
+FULL_COMMAND="$COMMAND \"\$(printf %s '$B64' | base64 -d)\""
+
+# Escape double quotes and backslashes for the AppleScript string layer
+ESCAPED_COMMAND=$(printf "%s" "$FULL_COMMAND" | sed 's/\\/\\\\/g; s/"/\\"/g')
 
 osascript <<EOF
 tell application "iTerm2"
@@ -38,4 +53,3 @@ tell application "iTerm2"
     end tell
 end tell
 EOF
-

@@ -33,6 +33,32 @@ ensure_dirs() {
     mkdir -p "${EXTENSIONS_DIR}"
 }
 
+# ── Extension name validation ─────────────────────────────────────────────────
+# A user-supplied <name> may only ever address a folder INSIDE the extensions
+# directory. Reject anything containing "/", ".." or a leading "." so
+# `popext remove ../something` cannot escape to other paths.
+_valid_ext_dir() {
+    local name="$1"
+    [[ -n "$name" && "$name" != */* && "$name" != *..* && "$name" != .* && -d "${EXTENSIONS_DIR}/${name}" ]]
+}
+
+# Warn when an installed folder lacks a .toml descriptor (Popup ignores it).
+_warn_if_no_toml() {
+    local dest="$1" folder_name="$2"
+    if [[ -z "$(_find_toml "$dest")" ]]; then
+        warn "'${folder_name}' has no .toml descriptor — Popup will ignore this folder."
+    fi
+}
+
+# Trim leading/trailing whitespace (keeps spaces inside the value, unlike a
+# blanket ${var//[[:space:]]/}, so paths such as ~/My Extensions/x.popup work).
+_trim() {
+    local s="$1"
+    s="${s#"${s%%[![:space:]]*}"}"
+    s="${s%"${s##*[![:space:]]}"}"
+    printf '%s' "$s"
+}
+
 # ── JSON helpers (python3 is always available on macOS) ───────────────────────
 
 # Print the value of a top-level key from a JSON object file, or "" if missing.
@@ -175,7 +201,8 @@ _find_toml() {
 # ── State helpers ─────────────────────────────────────────────────────────────
 _is_enabled() {
     local folder_name="$1"
-    local val; val=$(_json_get "$STATE_FILE" "$folder_name")
+    # Lowercase the value: the python helper prints booleans as True/False.
+    local val; val=$(_json_get "$STATE_FILE" "$folder_name" | tr '[:upper:]' '[:lower:]')
     # Default true for unknown extensions (matches app behaviour)
     [[ "$val" == "false" ]] && echo "false" || echo "true"
 }
@@ -210,7 +237,9 @@ _install_github() {
     if [[ "$url" != http* ]]; then
         url="https://github.com/${url}"
     fi
-    url="${url%.git}"   # strip trailing .git if supplied
+    url="${url%/}"       # strip trailing slash if supplied
+    url="${url%.git}"    # strip trailing .git if supplied
+    url="${url%/}"       # strip slash left over after removing .git/
 
     local repo_name; repo_name=$(basename "$url")
     local dest="${EXTENSIONS_DIR}/${repo_name}"
@@ -224,6 +253,11 @@ _install_github() {
     info "Cloning ${url} …"
     git clone --depth 1 "$url" "$dest" || die "git clone failed."
 
+    if [[ -z "$(_find_toml "$dest")" ]]; then
+        warn "'${repo_name}' has no .toml descriptor at its top level — Popup will ignore it."
+        warn "If the extension lives in a sub-folder of the repository, install that folder instead:"
+        warn "  git clone ${url} /tmp/${repo_name} && popext install /tmp/${repo_name}/<sub-folder>"
+    fi
     _register "$repo_name" "$url"
     success "Installed '${repo_name}' from GitHub."
 }
@@ -238,7 +272,8 @@ _install_local() {
         local folder_name; folder_name=$(basename "${src%/}")
         local dest="${EXTENSIONS_DIR}/${folder_name}"
         [[ -d "$dest" ]] && die "'${folder_name}' already installed. Remove it by: popext uninstall ${folder_name}"
-        cp -R "$src" "$dest"
+        cp -R "$src" "$dest" || { rm -rf "$dest"; die "Could not copy '${src}' into ${EXTENSIONS_DIR}."; }
+        _warn_if_no_toml "$dest" "$folder_name"
         _register "$folder_name" "local:${src}"
         success "Installed '${folder_name}' from local folder."
 
@@ -247,10 +282,18 @@ _install_local() {
         local tmp_dir; tmp_dir=$(mktemp -d)
 
         info "Unpacking $(basename "${src}") …"
-        if ! unzip -q -o "$src" -d "$tmp_dir" 2>/dev/null; then
+        unzip -q -o "$src" -d "$tmp_dir" >/dev/null 2>&1
+        local uz_status=$?
+        # unzip exits 1 for recoverable warnings (e.g. skipped "../" path
+        # components, which unzip sanitizes) while still extracting fine.
+        if [[ $uz_status -gt 1 ]]; then
             rm -rf "$tmp_dir"
-            die "unzip failed — is '$(basename "${src}")' a valid .popup file?"
+            die "unzip failed (status ${uz_status}) — is '$(basename "${src}")' a valid .popup file?"
         fi
+
+        # Finder-created zips carry a __MACOSX metadata folder — drop it so it
+        # never gets imported as an extension.
+        rm -rf "${tmp_dir}/__MACOSX"
 
         # Find top-level sub-directories inside the zip
         local subdirs=()
@@ -268,12 +311,12 @@ _install_local() {
                 rm -rf "$tmp_dir"
                 die "'${folder_name}' already installed. Remove it first."
             fi
-            cp -R "$tmp_dir" "$dest"
+            cp -R "$tmp_dir" "$dest" || { rm -rf "$tmp_dir" "$dest"; die "Could not copy the contents of '$(basename "${src}")' into ${EXTENSIONS_DIR}."; }
+            _warn_if_no_toml "$dest" "$folder_name"
             _register "$folder_name" "local:${src}"
             success "Installed '${folder_name}' from .popup file."
         else
             # One or more sub-folders in the zip
-            local installed=0
             for subdir in "${subdirs[@]}"; do
                 local folder_name; folder_name=$(basename "$subdir")
                 local dest="${EXTENSIONS_DIR}/${folder_name}"
@@ -281,10 +324,14 @@ _install_local() {
                     warn "'${folder_name}' already installed — skipping. Remove it first to reinstall."
                     continue
                 fi
-                cp -R "$subdir" "$dest"
+                if ! cp -R "$subdir" "$dest"; then
+                    rm -rf "$dest"
+                    warn "Could not copy '${folder_name}' — skipping."
+                    continue
+                fi
+                _warn_if_no_toml "$dest" "$folder_name"
                 _register "$folder_name" "local:${src}"
                 success "Installed '${folder_name}' from .popup file."
-                (( installed++ )) || true
             done
         fi
 
@@ -298,17 +345,32 @@ _install_local() {
 _install_bundle() {
     local bundle="$1"
     info "Reading bundle file: ${bundle}"
-    local count=0
+    local total=0 ok=0
     while IFS= read -r line || [[ -n "$line" ]]; do
         line="${line%%#*}"    # strip inline comments
-        line="${line//[[:space:]]/}"  # trim all whitespace
+        line="$(_trim "$line")"
         [[ -z "$line" ]] && continue
+        # Lines don't go through a shell, so expand a leading ~ to the home directory.
+        [[ "$line" == "~" || "$line" == "~/"* ]] && line="${HOME}${line#\~}"
+        (( total++ )) || true
         info "  → ${line}"
-        cmd_install "$line"
-        (( count++ )) || true
+        # Run each source in a subshell so a failing one (bad path, dead URL,
+        # already installed, …) is reported and skipped, not fatal to the rest.
+        # The subshell's status is cmd_install's: a `die` exits 1, and a nested
+        # bundle returns 1 when some of its lines failed.
+        if ( cmd_install "$line" ); then
+            (( ok++ )) || true
+        else
+            warn "  failed: ${line} — skipped"
+        fi
     done < "$bundle"
     echo
-    success "Bundle complete — ${count} source(s) processed."
+    if [[ $ok -eq $total ]]; then
+        success "Bundle complete — ${ok}/${total} source(s) processed."
+    else
+        warn "Bundle finished with failures — ${ok}/${total} source(s) installed."
+        return 1
+    fi
 }
 
 # ── Commands ──────────────────────────────────────────────────────────────────
@@ -326,13 +388,28 @@ cmd_install() {
         return
     fi
 
+    # ── Local source? Anything that exists on disk is local (folder or .popup
+    #    file). Checked BEFORE the GitHub pattern so a relative path such as
+    #    ./myext or dist/MyExt.popup is not mistaken for an owner/repo slug. ──
+    if [[ -e "$arg" ]]; then
+        _install_local "$arg"
+        return
+    fi
+
+    # An archive is never a repository: report it as missing rather than
+    # trying to clone an address that happens to share its shape.
+    if [[ "$arg" == *.popup || "$arg" == *.zip ]]; then
+        _install_local "$arg"
+        return
+    fi
+
     # ── GitHub URL or owner/repo shorthand ───────────────────────────────────
     if [[ "$arg" == https://github.com/* || "$arg" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]]; then
         _install_github "$arg"
         return
     fi
 
-    # ── Local folder or .popup file ───────────────────────────────────────────
+    # ── Local .popup file ────────────────────────────────────────────────────
     _install_local "$arg"
 }
 
@@ -368,7 +445,7 @@ cmd_update() {
     local target="${1:-}"
 
     if [[ -n "$target" ]]; then
-        [[ -d "${EXTENSIONS_DIR}/${target}" ]] || die "Extension not found: ${target}"
+        _valid_ext_dir "$target" || die "Extension not found (or invalid name): ${target}"
         _update_one "$target"
         return
     fi
@@ -389,7 +466,7 @@ cmd_remove() {
     [[ $# -ge 1 ]] || { cmd_help; exit 1; }
     local folder_name="$1"
     local ext_dir="${EXTENSIONS_DIR}/${folder_name}"
-    [[ -d "$ext_dir" ]] || die "Extension not found: '${folder_name}'"
+    _valid_ext_dir "$folder_name" || die "Extension not found (or invalid name): '${folder_name}'"
 
     info "Removing '${folder_name}' …"
     rm -rf "$ext_dir"
@@ -401,7 +478,7 @@ cmd_remove() {
 cmd_enable() {
     [[ $# -ge 1 ]] || { cmd_help; exit 1; }
     local folder_name="$1"
-    [[ -d "${EXTENSIONS_DIR}/${folder_name}" ]] || die "Extension not found: '${folder_name}'"
+    _valid_ext_dir "$folder_name" || die "Extension not found (or invalid name): '${folder_name}'"
     ensure_dirs
     _json_set "$STATE_FILE" "$folder_name" "true"
     success "Enabled '${folder_name}'."
@@ -410,7 +487,7 @@ cmd_enable() {
 cmd_disable() {
     [[ $# -ge 1 ]] || { cmd_help; exit 1; }
     local folder_name="$1"
-    [[ -d "${EXTENSIONS_DIR}/${folder_name}" ]] || die "Extension not found: '${folder_name}'"
+    _valid_ext_dir "$folder_name" || die "Extension not found (or invalid name): '${folder_name}'"
     ensure_dirs
     _json_set "$STATE_FILE" "$folder_name" "false"
     success "Disabled '${folder_name}'."
@@ -525,8 +602,12 @@ ${BOLD}COMMANDS${RESET}
 
   ${CYAN}help${RESET}                   Show this help message.
 
+  Popup.app picks up installs, removals and enable/disable changes on its own —
+  no restart needed.
+
 ${BOLD}BUNDLE FILE FORMAT${RESET}
-  A plain-text file with one source per line (comments start with #):
+  A plain-text file with one source per line (comments start with #).
+  Paths may be relative, and a leading ~ refers to the home directory:
 
     ${DIM}# My Popup extensions
     cshen/google-scholar
@@ -534,7 +615,7 @@ ${BOLD}BUNDLE FILE FORMAT${RESET}
     https://github.com/someone/another-ext
     /path/to/LocalExtension.popup${RESET}
 
-  Install all at once:  ${CYAN}popext install ~/Extfile${RESET}
+  Install all at once:  ${CYAN}popext install Extfile${RESET}
 
 ${BOLD}EXAMPLES${RESET}
   popext install cshen/my-extension
