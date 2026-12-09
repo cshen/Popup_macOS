@@ -1,5 +1,9 @@
 # Popup for macOS
 
+[![Buy Me a Coffee](https://img.shields.io/badge/Buy%20Me%20a%20Coffee-FFDD00?style=for-the-badge&logo=buymeacoffee&logoColor=000000)](https://buymeacoffee.com/chhshenq)
+
+<https://buymeacoffee.com/chhshenq>
+
 [Popup](https://github.com/cshen/Popup_macOS) 是一款 macOS 文本选择增强工具——选中任意文本，一个上下文感知的浮动菜单会立刻弹出。本仓库包含 Popup 的扩展生态和相关工具。
 
 Popup 是 [PopClip](https://www.popclip.app/) 的替代方案。
