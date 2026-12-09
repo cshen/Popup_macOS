@@ -2,7 +2,6 @@
 
 [![Buy Me a Coffee](https://img.shields.io/badge/Buy%20Me%20a%20Coffee-FFDD00?style=for-the-badge&logo=buymeacoffee&logoColor=000000)](https://buymeacoffee.com/chhshenq)
 
-<https://buymeacoffee.com/chhshenq>
 
 [Popup](https://github.com/cshen/Popup_macOS) は、macOS 向けのテキスト選択強化ツールです。テキストを選択するだけで、コンテキストに応じたフローティングメニューが即座に表示されます。このリポジトリには、Popup の拡張機能エコシステムと関連ツールが含まれています。
 

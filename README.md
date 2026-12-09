@@ -2,7 +2,6 @@
 
 [![Buy Me a Coffee](https://img.shields.io/badge/Buy%20Me%20a%20Coffee-FFDD00?style=for-the-badge&logo=buymeacoffee&logoColor=000000)](https://buymeacoffee.com/chhshenq)
 
-<https://buymeacoffee.com/chhshenq>
 
 [Popup](https://github.com/cshen/Popup_macOS) is a macOS text-selection enhancement tool — select any text and a context-aware floating menu appears instantly. This repo contains the extension ecosystem and tooling around Popup.
 
