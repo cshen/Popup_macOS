@@ -1,6 +1,6 @@
 cask "popup" do
-  version "v1.0.2,82d95c59e1ac3834e34238a2d092224a6e56f3bb"
-  sha256 "1e739ad4760278ce9d75c922f485022f19d8eb79d97a0c6639c17e7d33e3af70"
+  version "v2.0.1,ad74f50f3e84adb9520c82b340a21ce34c27133c"
+  sha256 "5efdaadfa323fbb3de7fcb5d71c2d72cc72b3d6f058774c090c55b611a9b9d0c"
 
   url "https://raw.githubusercontent.com/cshen/Popup_macOS/#{version.csv.second}/Popup.dmg",
       verified: "raw.githubusercontent.com/cshen/Popup_macOS/"
