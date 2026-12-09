@@ -24,7 +24,7 @@ CASK_FILE="$(dirname "$0")/Casks/popup.rb"
 # COMMIT="$2"
 # SHA256="$3"
 
-VERSION="v1.0.2"
+VERSION="v2.0.1"
 COMMIT=`git rev-parse $VERSION`
 SHA256=`shasum -a 256 Popup.dmg | awk '{print $1}'`
 
